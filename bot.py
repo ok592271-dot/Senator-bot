@@ -128,6 +128,9 @@ def cb_handler(c):
                 bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name}{suffix}):")
             else:
                 send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}")
+    elif act == "g":
+        sec, sp, gen = args
+        name = SPORTS[sp][0]
 
         g_lbl = "Мужская" if gen == "male" else "Женская"
         if mode == "adm":
