@@ -119,7 +119,9 @@ def cb_handler(c):
                 bot.send_message(cid, f"👇 Отправьте новый текст или файл для ({name}):")
             else:
                 send_item(cid, f"👤 Ответственные — {name}", db["users"][sp], f"usr_s_{sec}")
-                else:
+        elif split:
+            bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp))
+        else:
             suffix = f" ({lbl})" if lbl else ""
             if mode == "adm":
                 admin_state[c.from_user.id] = (sec, sp, "single")
