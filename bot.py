@@ -1,326 +1,163 @@
-import json
-import os
-import telebot
+import json, os, telebot
 from telebot import types
 
-# ================= НАСТРОЙКИ =================
 TOKEN = "9246140452:AAFVSTZXAS_Je67FYtaJobu3Xgb6AxcYRUI"
-ADMINS = [1237585656]  # Замените на ваш цифровой ID из @userinfobot
+ADMINS = [1237585656]
 DATA_FILE = "senator_data.json"
-# =============================================
-
 bot = telebot.TeleBot(TOKEN)
+admin_state = {}
 
-# split=True означает выбор между М и Ж (только мини-футбол, баскетбол, волейбол)
-# label — подпись для видов спорта без разделения
 SPORTS = {
-    "minifootball": {"name": "Мини-футбол", "split": True, "label": ""},
-    "gym": {"name": "Гимнастика", "split": False, "label": "только женская сборная"},
-    "billiard": {"name": "Бильярд", "split": False, "label": "общий состав"},
-    "badminton": {"name": "Бадминтон", "split": False, "label": "только смешанный состав"},
-    "basket": {"name": "Баскетбол", "split": True, "label": ""},
-    "power": {"name": "Пауэрлифтинг", "split": False, "label": "совместные соревнования"},
-    "martial": {"name": "Единоборства", "split": False, "label": "только мужская сборная"},
-    "handball": {"name": "Гандбол", "split": False, "label": "только женская сборная"},
-    "tabletennis": {"name": "Настольный теннис", "split": False, "label": "общий состав"},
-    "volley": {"name": "Волейбол", "split": True, "label": ""},
-    "tennis": {"name": "Большой теннис", "split": False, "label": "общий состав"},
-    "darts": {"name": "Дартс", "split": False, "label": "общий состав"},
-    "swim": {"name": "Плавание", "split": False, "label": "общий состав"},
-    "chess": {"name": "Шахматы", "split": False, "label": "общий состав"},
-    "hockey": {"name": "Хоккей", "split": False, "label": "только мужская сборная"},
-    "cybersport": {"name": "Киберспорт", "split": False, "label": "общий состав"},
-    "arm": {"name": "Армрестлинг", "split": False, "label": "общий состав"},
-    "cheer": {"name": "Чирлидинг", "split": False, "label": "общий состав"},
-    "athletics": {"name": "Лёгкая атлетика", "split": False, "label": "общий состав"},
-    "football8": {"name": "Футбол 8х8", "split": False, "label": "только мужская сборная"},
-    "football11": {"name": "Футбол 11х11", "split": False, "label": "только мужская сборная"},
+    "minifootball": ("Мини-футбол", True, ""),
+    "gym": ("Гимнастика", False, "только женская сборная"),
+    "billiard": ("Бильярд", False, "общий состав"),
+    "badminton": ("Бадминтон", False, "только смешанный состав"),
+    "basket": ("Баскетбол", True, ""),
+    "power": ("Пауэрлифтинг", False, "совместные соревнования"),
+    "martial": ("Единоборства", False, "только мужская сборная"),
+    "handball": ("Гандбол", False, "только женская сборная"),
+    "tabletennis": ("Настольный теннис", False, "общий состав"),
+    "volley": ("Волейбол", True, ""),
+    "tennis": ("Большой теннис", False, "общий состав"),
+    "darts": ("Дартс", False, "общий состав"),
+    "swim": ("Плавание", False, "общий состав"),
+    "chess": ("Шахматы", False, "общий состав"),
+    "hockey": ("Хоккей", False, "только мужская сборная"),
+    "cybersport": ("Киберспорт", False, "общий состав"),
+    "arm": ("Армрестлинг", False, "общий состав"),
+    "cheer": ("Чирлидинг", False, "общий состав"),
+    "athletics": ("Лёгкая атлетика", False, "общий состав"),
+    "football8": ("Футбол 8х8", False, "только мужская сборная"),
+    "football11": ("Футбол 11х11", False, "только мужская сборная"),
 }
 
 SECTIONS = {
-    "reg": "📄 Регламенты",
-    "prot": "📋 Протоколы",
-    "links": "🔗 Ссылки на сайты",
-    "sched": "📅 Расписание матчей",
-    "res": "🏆 Результаты матчей",
-    "users": "👤 Юзы ответственных",
+    "reg": "📄 Регламенты", "prot": "📋 Протоколы",
+    "links": "🔗 Ссылки на сайты", "sched": "📅 Расписание матчей",
+    "res": "🏆 Результаты матчей", "users": "👤 Юзы ответственных",
     "try": "🔥 Отборы в сборные",
 }
 
-admin_state = {}
-
-
-def load_data():
+def save_db(d):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=2)
+def load_db():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
-
-    data = {"links": "пока пусто"}
+    d = {"links": {"t": "text", "v": "пока пусто"}}
     for sec in ["reg", "prot", "sched", "res", "users", "try"]:
-        data[sec] = {}
-        for sp_key, sp_info in SPORTS.items():
+        d[sec] = {}
+        for k, (name, split, lbl) in SPORTS.items():
             if sec == "users":
-                if sp_info["split"]:
-                    data[sec][sp_key] = (
-                        "ЖЕНСКАЯ СБОРНАЯ:\n"
-                        "менеджеры: пока пусто\n"
-                        "медиа: пока пусто\n\n"
-                        "МУЖСКАЯ СБОРНАЯ:\n"
-                        "Менеджмент: пока пусто"
-                    )
-                else:
-                    title = sp_info["label"].upper()
-                    data[sec][sp_key] = (
-                        f"{title}:\n"
-                        "Менеджмент: пока пусто\n"
-                        "медиа: пока пусто"
-                    )
-            elif sec == "try":
-                template = (
-                    "даты ближайших отборов в сборную: пока пусто\n"
-                    "ответственные за отбор: пока пусто"
-                )
-                if sp_info["split"]:
-                    data[sec][sp_key] = {"female": template, "male": template}
-                else:
-                    data[sec][sp_key] = {"single": template}
+                txt = f"ЖЕНСКАЯ:\nменеджеры: пусто\nмедиа: пусто\n\nМУЖСКАЯ:\nМенеджмент: пусто" if split else f"{lbl.upper()}:\nМенеджмент: пусто\nмедиа: пусто"
+                d[sec][k] = {"t": "text", "v": txt}
             else:
-                if sp_info["split"]:
-                    data[sec][sp_key] = {"female": "пока пусто", "male": "пока пусто"}
-                else:
-                    data[sec][sp_key] = {"single": "пока пусто"}
+                txt = "даты отборов: пока пусто\nответственные: пока пусто" if sec == "try" else "пока пусто"
+                d[sec][k] = {"female": {"t": "text", "v": txt}, "male": {"t": "text", "v": txt}} if split else {"single": {"t": "text", "v": txt}}
+    save_db(d)
+    return d
 
-    save_data(data)
-    return data
+db = load_db()
 
-
-def save_data(data):
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=4)
-
-
-db = load_data()
-
-
-def main_menu_kb(is_admin=False):
-    kb = types.InlineKeyboardMarkup(row_width=1)
-    prefix = "adm_sec_" if is_admin else "usr_sec_"
-    for key, title in SECTIONS.items():
-        kb.add(types.InlineKeyboardButton(title, callback_data=f"{prefix}{key}"))
-    return kb
-
-
-def sports_kb(sec_key, is_admin=False):
-    kb = types.InlineKeyboardMarkup(row_width=2)
-    prefix = "adm_sp_" if is_admin else "usr_sp_"
-    buttons = [
-        types.InlineKeyboardButton(info["name"], callback_data=f"{prefix}{sec_key}_{sp_key}")
-        for sp_key, info in SPORTS.items()
-    ]
-    kb.add(*buttons)
-    back_cb = "adm_main" if is_admin else "usr_main"
-    kb.add(types.InlineKeyboardButton("⬅️ Назад в меню", callback_data=back_cb))
-    return kb
-
-
-def gender_kb(sec_key, sp_key, is_admin=False):
-    kb = types.InlineKeyboardMarkup(row_width=2)
-    prefix = "adm_gen_" if is_admin else "usr_gen_"
-    kb.add(
-        types.InlineKeyboardButton("👨 Мужская сборная", callback_data=f"{prefix}{sec_key}_{sp_key}_male"),
-        types.InlineKeyboardButton("👩 Женская сборная", callback_data=f"{prefix}{sec_key}_{sp_key}_female"),
-    )
-    back_prefix = "adm_sec_" if is_admin else "usr_sec_"
-    kb.add(types.InlineKeyboardButton("⬅️ К видам спорта", callback_data=f"{back_prefix}{sec_key}"))
-    return kb
-
-
-@bot.message_handler(commands=["start"])
-def cmd_start(message):
-    admin_state.pop(message.from_user.id, None)
-    bot.send_message(
-        message.chat.id,
-        "🏛 Чат-бот ССК Сенатор менеджмент\n\nВыберите нужный раздел:",
-        reply_markup=main_menu_kb(is_admin=False),
-    )
-
-
-@bot.message_handler(commands=["admin"])
-def cmd_admin(message):
-    if message.from_user.id not in ADMINS:
-        bot.send_message(message.chat.id, "⛔ У вас нет прав администратора.")
-        return
-    admin_state.pop(message.from_user.id, None)
-    bot.send_message(
-        message.chat.id,
-        "⚙️ Панель менеджера ССК Сенатор\n\nВыберите раздел, который хотите обновить:",
-        reply_markup=main_menu_kb(is_admin=True),
-    )
-@bot.callback_query_handler(func=lambda c: c.data.startswith("usr_"))
-def handle_user_callbacks(call):
-    data = call.data
-
-    if data == "usr_main":
-        bot.edit_message_text(
-            "🏛 Чат-бот ССК Сенатор менеджмент\n\nВыберите нужный раздел:",
-            call.message.chat.id,
-            call.message.message_id,
-            reply_markup=main_menu_kb(is_admin=False),
-        )
-
-    elif data.startswith("usr_sec_"):
-        sec_key = data.replace("usr_sec_", "")
-        if sec_key == "links":
-            kb = types.InlineKeyboardMarkup()
-            kb.add(types.InlineKeyboardButton("⬅️ Назад в меню", callback_data="usr_main"))
-            bot.edit_message_text(
-                f"🔗 Ссылки на сайты:\n\n{db['links']}",
-                call.message.chat.id,
-                call.message.message_id,
-                reply_markup=kb,
-            )
-        else:
-            bot.edit_message_text(
-                f"{SECTIONS[sec_key]}\n\nВыберите вид спорта:",
-                call.message.chat.id,
-                call.message.message_id,
-                reply_markup=sports_kb(sec_key, is_admin=False),
-            )
-
-    elif data.startswith("usr_sp_"):
-        _, _, sec_key, sp_key = data.split("_")
-        sp_info = SPORTS[sp_key]
-
-        if sec_key == "users":
-            kb = types.InlineKeyboardMarkup()
-            kb.add(types.InlineKeyboardButton("⬅️ К видам спорта", callback_data=f"usr_sec_{sec_key}"))
-            text = f"👤 Юзы ответственных — {sp_info['name']}\n\n{db['users'][sp_key]}"
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb)
-            return
-
-        if sp_info["split"]:
-            bot.edit_message_text(
-                f"{SECTIONS[sec_key]} — {sp_info['name']}\n\nВыберите сборную:",
-                call.message.chat.id,
-                call.message.message_id,
-                reply_markup=gender_kb(sec_key, sp_key, is_admin=False),
-            )
-        else:
-            kb = types.InlineKeyboardMarkup()
-            kb.add(types.InlineKeyboardButton("⬅️ К видам спорта", callback_data=f"usr_sec_{sec_key}"))
-            content = db[sec_key][sp_key]["single"]
-            text = f"{SECTIONS[sec_key]} — {sp_info['name']} ({sp_info['label']})\n\n{content}"
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb)
-
-    elif data.startswith("usr_gen_"):
-        _, _, sec_key, sp_key, gender = data.split("_")
-        sp_name = SPORTS[sp_key]["name"]
-        gen_name = "Мужская сборная" if gender == "male" else "Женская сборная"
-        content = db[sec_key][sp_key][gender]
-
-        kb = types.InlineKeyboardMarkup()
-        kb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data=f"usr_sp_{sec_key}_{sp_key}"))
-        text = f"{SECTIONS[sec_key]} — {sp_name} ({gen_name})\n\n{content}"
-        bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=kb)
-
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("adm_"))
-def handle_admin_callbacks(call):
-    if call.from_user.id not in ADMINS:
-        return
-    data = call.data
-
-    if data == "adm_main":
-        admin_state.pop(call.from_user.id, None)
-        bot.edit_message_text(
-            "⚙️ Панель менеджера ССК Сенатор\n\nВыберите раздел для редактирования:",
-            call.message.chat.id,
-            call.message.message_id,
-            reply_markup=main_menu_kb(is_admin=True),
-        )
-
-    elif data.startswith("adm_sec_"):
-        sec_key = data.replace("adm_sec_", "")
-        if sec_key == "links":
-            admin_state[call.from_user.id] = {"sec": "links"}
-            bot.edit_message_text(
-                f"✏️ Редактирование раздела: Ссылки на сайты\n\nТекущий текст:\n{db['links']}\n\n👇 Отправьте новым сообщением актуальные ссылки:",
-                call.message.chat.id,
-                call.message.message_id,
-            )
-        else:
-            bot.edit_message_text(
-                f"⚙️ Редактирование: {SECTIONS[sec_key]}\n\nВыберите вид спорта:",
-                call.message.chat.id,
-                call.message.message_id,
-                reply_markup=sports_kb(sec_key, is_admin=True),
-            )
-
-    elif data.startswith("adm_sp_"):
-        _, _, sec_key, sp_key = data.split("_")
-        sp_info = SPORTS[sp_key]
-
-        if sec_key == "users":
-            admin_state[call.from_user.id] = {"sec": "users", "sp": sp_key}
-            current = db["users"][sp_key]
-            bot.edit_message_text(
-                f"✏️ Редактирование: Юзы ответственных — {sp_info['name']}\n\nТекущий текст (скопируйте, заполните и отправьте обратно):\n\n{current}",
-                call.message.chat.id,
-                call.message.message_id,
-            )
-            return
-
-        if sp_info["split"]:
-            bot.edit_message_text(
-                f"⚙️ {SECTIONS[sec_key]} — {sp_info['name']}\n\nВыберите сборную:",
-                call.message.chat.id,
-                call.message.message_id,
-                reply_markup=gender_kb(sec_key, sp_key, is_admin=True),
-            )
-        else:
-            admin_state[call.from_user.id] = {"sec": sec_key, "sp": sp_key, "gen": "single"}
-            current = db[sec_key][sp_key]["single"]
-            bot.edit_message_text(
-                f"✏️ Редактирование: {SECTIONS[sec_key]} — {sp_info['name']} ({sp_info['label']})\n\nТекущий текст:\n{current}\n\n👇 Отправьте новый текст следующим сообщением:",
-                call.message.chat.id,
-                call.message.message_id,
-            )
-
-    elif data.startswith("adm_gen_"):
-        _, _, sec_key, sp_key, gender = data.split("_")
-        admin_state[call.from_user.id] = {"sec": sec_key, "sp": sp_key, "gen": gender}
-        sp_name = SPORTS[sp_key]["name"]
-        gen_name = "Мужская" if gender == "male" else "Женская"
-        current = db[sec_key][sp_key][gender]
-
-        bot.edit_message_text(
-            f"✏️ Редактирование: {SECTIONS[sec_key]} — {sp_name} ({gen_name})\n\nТекущий текст:\n{current}\n\n👇 Отправьте новый текст следующим сообщением:",
-            call.message.chat.id,
-            call.message.message_id,
-        )
-
-
-@bot.message_handler(func=lambda m: m.from_user.id in admin_state)
-def save_admin_input(message):
-    uid = message.from_user.id
-    state = admin_state.pop(uid)
-    new_text = message.text
-
-    sec = state["sec"]
-    if sec == "links":
-        db["links"] = new_text
-    elif sec == "users":
-        db["users"][state["sp"]] = new_text
+def get_kb(mode, sec=None, sp=None):
+    kb = types.InlineKeyboardMarkup(row_width=2 if sec and not sp else 1)
+    if not sec:
+        for k, title in SECTIONS.items():
+            kb.add(types.InlineKeyboardButton(title, callback_data=f"{mode}_s_{k}"))
+    elif not sp:
+        kb.add(*[types.InlineKeyboardButton(v[0], callback_data=f"{mode}_p_{sec}_{k}") for k, v in SPORTS.items()])
+        kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data=f"{mode}_main"))
     else:
-        db[sec][state["sp"]][state["gen"]] = new_text
+        kb.add(
+            types.InlineKeyboardButton("👨 Мужская", callback_data=f"{mode}_g_{sec}_{sp}_male"),
+            types.InlineKeyboardButton("👩 Женская", callback_data=f"{mode}_g_{sec}_{sp}_female"),
+            types.InlineKeyboardButton("⬅️ К видам спорта", callback_data=f"{mode}_s_{sec}"),
+        )
+    return kb
 
-    save_data(db)
-    bot.send_message(
-        message.chat.id,
-        "✅ Данные успешно обновлены!\n\nНажмите /admin, чтобы изменить что-то еще, или /start для проверки меню.",
-    )
+def send_item(cid, title, item, back_cb):
+    kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⬅️ Назад", callback_data=back_cb))
+    if isinstance(item, str) or item.get("t") == "text":
+        val = item if isinstance(item, str) else item["v"]
+        bot.send_message(cid, f"{title}\n\n{val}", reply_markup=kb)
+    elif item["t"] == "document":
+        bot.send_document(cid, item["v"], caption=f"{title}\n{item.get('c', '')}".strip(), reply_markup=kb)
+    elif item["t"] == "photo":
+        bot.send_photo(cid, item["v"], caption=f"{title}\n{item.get('c', '')}".strip(), reply_markup=kb)
 
+@bot.message_handler(commands=["start", "admin"])
+def start_cmd(m):
+    admin_state.pop(m.from_user.id, None)
+    if m.text == "/admin":
+        if m.from_user.id not in ADMINS:
+            return bot.send_message(m.chat.id, "⛔ Нет прав.")
+        bot.send_message(m.chat.id, "⚙️ Панель менеджера:", reply_markup=get_kb("adm"))
+    else:
+        bot.send_message(m.chat.id, "🏛 Чат-бот ССК Сенатор менеджмент:", reply_markup=get_kb("usr"))
+@bot.callback_query_handler(func=lambda c: True)
+def cb_handler(c):
+    mode, act, *args = c.data.split("_")
+    if mode == "adm" and c.from_user.id not in ADMINS:
+        return
+    cid, mid = c.message.chat.id, c.message.message_id
+
+    if act == "main":
+        admin_state.pop(c.from_user.id, None)
+        bot.send_message(cid, "🏛 Выберите раздел:", reply_markup=get_kb(mode))
+    elif act == "s":
+        sec = args[0]
+        if sec == "links":
+            if mode == "adm":
+                admin_state[c.from_user.id] = ("links",)
+                bot.send_message(cid, "👇 Отправьте текст, файл или фото для раздела Ссылки:")
+            else:
+                send_item(cid, "🔗 Ссылки на сайты", db["links"], "usr_main")
+        else:
+            bot.edit_message_text(f"{SECTIONS[sec]}\nВыберите вид спорта:", cid, mid, reply_markup=get_kb(mode, sec))
+    elif act == "p":
+        sec, sp = args
+        name, split, lbl = SPORTS[sp]
+        if sec == "users":
+            if mode == "adm":
+                admin_state[c.from_user.id] = ("users", sp)
+                bot.send_message(cid, f"👇 Отправьте новый текст или файл для ({name}):")
+            else:
+                send_item(cid, f"👤 Ответственные — {name}", db["users"][sp], f"usr_s_{sec}")
+        elif split:
+            bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp))
+        else:
+            if mode == "adm":
+                admin_state[c.from_user.id] = (sec, sp, "single")
+                bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name} — {lbl}):")
+            else:
+                send_item(cid, f"{SECTIONS[sec]} — {name} ({lbl})", db[sec][sp]["single"], f"usr_s_{sec}")
+    elif act == "g":
+        sec, sp, gen = args
+        name = SPORTS[sp][0]
+        g_lbl = "Мужская" if gen == "male" else "Женская"
+        if mode == "adm":
+            admin_state[c.from_user.id] = (sec, sp, gen)
+            bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name} — {g_lbl}):")
+        else:
+            send_item(cid, f"{SECTIONS[sec]} — {name} ({g_lbl})", db[sec][sp][gen], f"usr_p_{sec}_{sp}")
+
+@bot.message_handler(content_types=["text", "document", "photo"], func=lambda m: m.from_user.id in admin_state)
+def save_input(m):
+    st = admin_state.pop(m.from_user.id)
+    val = m.document.file_id if m.content_type == "document" else (m.photo[-1].file_id if m.content_type == "photo" else m.text)
+    item = {"t": m.content_type, "v": val, "c": m.caption or ""}
+    if len(st) == 1:
+        db["links"] = item
+    elif len(st) == 2:
+        db["users"][st[1]] = item
+    else:
+        db[st[0]][st[1]][st[2]] = item
+    save_db(db)
+    bot.send_message(m.chat.id, "✅ Сохранено! Нажмите /admin для продолжения или /start для проверки.")
 
 if __name__ == "__main__":
-    print("Бот ССК Сенатор менеджмент запущен...")
+    print("Бот запущен...")
     bot.infinity_polling(skip_pending=True)
+
+
