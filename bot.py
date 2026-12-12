@@ -9,27 +9,28 @@ admin_state = {}
 
 SPORTS = {
     "minifootball": ("Мини-футбол", True, ""),
-    "gym": ("Гимнастика", False, "только женская сборная"),
-    "billiard": ("Бильярд", False, "общий состав"),
-    "badminton": ("Бадминтон", False, "только смешанный состав"),
+    "gym": ("Гимнастика", False, "женская сборная"),
+    "billiard": ("Бильярд", False, ""),
+    "badminton": ("Бадминтон", False, ""),
     "basket": ("Баскетбол", True, ""),
-    "power": ("Пауэрлифтинг", False, "совместные соревнования"),
-    "martial": ("Единоборства", False, "только мужская сборная"),
-    "handball": ("Гандбол", False, "только женская сборная"),
-    "tabletennis": ("Настольный теннис", False, "общий состав"),
+    "power": ("Пауэрлифтинг", False, ""),
+    "martial": ("Единоборства", False, "мужская сборная"),
+    "handball": ("Гандбол", False, "женская сборная"),
+    "tabletennis": ("Настольный теннис", False, ""),
     "volley": ("Волейбол", True, ""),
-    "tennis": ("Большой теннис", False, "общий состав"),
-    "darts": ("Дартс", False, "общий состав"),
-    "swim": ("Плавание", False, "общий состав"),
-    "chess": ("Шахматы", False, "общий состав"),
-    "hockey": ("Хоккей", False, "только мужская сборная"),
-    "cybersport": ("Киберспорт", False, "общий состав"),
-    "arm": ("Армрестлинг", False, "общий состав"),
-    "cheer": ("Чирлидинг", False, "общий состав"),
-    "athletics": ("Лёгкая атлетика", False, "общий состав"),
-    "football8": ("Футбол 8х8", False, "только мужская сборная"),
-    "football11": ("Футбол 11х11", False, "только мужская сборная"),
+    "tennis": ("Большой теннис", False, ""),
+    "darts": ("Дартс", False, ""),
+    "swim": ("Плавание", False, ""),
+    "chess": ("Шахматы", False, ""),
+    "hockey": ("Хоккей", False, "мужская сборная"),
+    "cybersport": ("Киберспорт", False, ""),
+    "arm": ("Армрестлинг", False, ""),
+    "cheer": ("Чирлидинг", False, ""),
+    "athletics": ("Лёгкая атлетика", False, ""),
+    "football8": ("Футбол 8х8", False, "мужская сборная"),
+    "football11": ("Футбол 11х11", False, "мужская сборная"),
 }
+
 
 SECTIONS = {
     "reg": "📄 Регламенты", "prot": "📋 Протоколы",
@@ -118,17 +119,14 @@ def cb_handler(c):
                 bot.send_message(cid, f"👇 Отправьте новый текст или файл для ({name}):")
             else:
                 send_item(cid, f"👤 Ответственные — {name}", db["users"][sp], f"usr_s_{sec}")
-        elif split:
-            bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp))
-        else:
+                else:
+            suffix = f" ({lbl})" if lbl else ""
             if mode == "adm":
                 admin_state[c.from_user.id] = (sec, sp, "single")
-                bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name} — {lbl}):")
+                bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name}{suffix}):")
             else:
-                send_item(cid, f"{SECTIONS[sec]} — {name} ({lbl})", db[sec][sp]["single"], f"usr_s_{sec}")
-    elif act == "g":
-        sec, sp, gen = args
-        name = SPORTS[sp][0]
+                send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}")
+
         g_lbl = "Мужская" if gen == "male" else "Женская"
         if mode == "adm":
             admin_state[c.from_user.id] = (sec, sp, gen)
