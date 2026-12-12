@@ -45,8 +45,8 @@ def load_db():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
-    d = {"links": {"t": "text", "v": "пока пусто"}}
-    for sec in ["reg", "prot", "sched", "res", "users", "try"]:
+    d = {}
+    for sec in ["reg", "prot", "links", "sched", "res", "users", "try"]:
         d[sec] = {}
         for k, (name, split, lbl) in SPORTS.items():
             if sec == "users":
@@ -59,6 +59,7 @@ def load_db():
     return d
 
 db = load_db()
+
 
 def get_kb(mode, sec=None, sp=None):
     kb = types.InlineKeyboardMarkup(row_width=2 if sec and not sp else 1)
@@ -107,14 +108,7 @@ def cb_handler(c):
         bot.send_message(cid, "🏛 Выберите раздел:", reply_markup=get_kb(mode))
     elif act == "s":
         sec = args[0]
-        if sec == "links":
-            if mode == "adm":
-                admin_state[c.from_user.id] = ("links",)
-                bot.send_message(cid, "👇 Отправьте текст, файл или фото для раздела Ссылки:")
-            else:
-                send_item(cid, "🔗 Ссылки на сайты", db["links"], "usr_main")
-        else:
-            bot.edit_message_text(f"{SECTIONS[sec]}\nВыберите вид спорта:", cid, mid, reply_markup=get_kb(mode, sec))
+        bot.edit_message_text(f"{SECTIONS[sec]}\nВыберите вид спорта:", cid, mid, reply_markup=get_kb(mode, sec))
     elif act == "p":
         sec, sp = args
         name, split, lbl = SPORTS[sp]
@@ -147,9 +141,7 @@ def save_input(m):
     st = admin_state.pop(m.from_user.id)
     val = m.document.file_id if m.content_type == "document" else (m.photo[-1].file_id if m.content_type == "photo" else m.text)
     item = {"t": m.content_type, "v": val, "c": m.caption or ""}
-    if len(st) == 1:
-        db["links"] = item
-    elif len(st) == 2:
+    if len(st) == 2:
         db["users"][st[1]] = item
     else:
         db[st[0]][st[1]][st[2]] = item
