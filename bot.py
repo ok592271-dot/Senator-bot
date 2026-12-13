@@ -1,7 +1,7 @@
 import json, os, telebot
 from telebot import types
 
-TOKEN = "9246140452:AAFVSTZXAS_Je67FYtaJobu3Xgb6AxcYRUI"
+TOKEN = "9246140452:AAHXdfbKmbZbUCNwwfKi0fgff8SerhjouX4"
 ADMINS = [1237585656]
 DATA_FILE = "senator_data.json"
 bot = telebot.TeleBot(TOKEN)
