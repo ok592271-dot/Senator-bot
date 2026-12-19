@@ -1,11 +1,25 @@
-import json, os, telebot
+import json
+import os
+import time
+import threading
+from datetime import datetime
+import telebot
 from telebot import types
 
+# ================= НАСТРОЙКИ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯ =================
 TOKEN = os.getenv("BOT_TOKEN")
-ADMINS = [1237585656]
-DATA_FILE = "senator_data.json"
-bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
+ADMINS = [int(x.strip()) for x in os.getenv("ADMINS", "").split(",") if x.strip().isdigit()]
+BACKUP_CHANNEL = os.getenv("BACKUP_CHANNEL", "").strip()
+
+DATA_DIR = os.getenv("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+DATA_FILE = os.path.join(DATA_DIR, "senator_data.json")
+LEGACY_DATA_FILE = "senator_data.json"
+# =====================================================================
+
+bot = telebot.TeleBot(TOKEN)
 admin_state = {}
+db_lock = threading.Lock()
 
 SPORTS = {
     "minifootball": ("Мини-футбол", True, ""),
@@ -31,36 +45,75 @@ SPORTS = {
     "football11": ("Футбол 11х11", False, "мужская сборная"),
 }
 
-
 SECTIONS = {
-    "reg": "📄 Регламенты", "prot": "📋 Протоколы",
-    "links": "🔗 Сайты сборных", "sched": "📅 Расписание матчей",
-    "res": "🏆 Результаты матчей", "users": "👤 Контакты ответственных",
+    "reg": "📄 Регламенты",
+    "prot": "📋 Протоколы",
+    "links": "🔗 Сайты сборных",
+    "sched": "📅 Расписание матчей",
+    "res": "🏆 Результаты матчей",
+    "users": "👤 Контакты ответственных",
     "try": "🔥 Отборы в сборные",
 }
 
 def save_db(d):
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
+    with db_lock:
+        tmp_file = f"{DATA_FILE}.tmp"
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_file, DATA_FILE)
+
+def send_backup_async(user, action_desc):
+    if not BACKUP_CHANNEL:
+        return
+    def _worker():
+        try:
+            uname = f"@{user.username}" if user.username else user.first_name
+            now_str = datetime.now().strftime("%d.%m.%Y %H:%M:%S")
+            caption = (
+                f"🛡 Бэкап базы ССК «Сенатор»\n"
+                f"👤 Изменил: {uname} (ID: {user.id})\n"
+                f"📌 Раздел: {action_desc}\n"
+                f"🕒 Время: {now_str}"
+            )
+            with db_lock:
+                with open(DATA_FILE, "rb") as f:
+                    bot.send_document(BACKUP_CHANNEL, f, caption=caption, visible_file_name="senator_data_backup.json")
+        except Exception as e:
+            print(f"Ошибка отправки бэкапа: {e}")
+    threading.Thread(target=_worker, daemon=True).start()
+
 def load_db():
+    if not os.path.exists(DATA_FILE) and os.path.exists(LEGACY_DATA_FILE):
+        with open(LEGACY_DATA_FILE, "r", encoding="utf-8") as f:
+            legacy_data = json.load(f)
+        save_db(legacy_data)
+        return legacy_data
+
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
+
     d = {}
     for sec in ["reg", "prot", "links", "sched", "res", "users", "try"]:
         d[sec] = {}
         for k, (name, split, lbl) in SPORTS.items():
             if sec == "users":
-                txt = f"ЖЕНСКАЯ:\nменеджеры: пусто\nмедиа: пусто\n\nМУЖСКАЯ:\nМенеджмент: пусто" if split else f"{lbl.upper()}:\nМенеджмент: пусто\nмедиа: пусто"
+                title = lbl.upper() if lbl else name.upper()
+                txt = (
+                    "ЖЕНСКАЯ:\nменеджеры: пусто\nмедиа: пусто\n\nМУЖСКАЯ:\nМенеджмент: пусто"
+                    if split else f"{title}:\nМенеджмент: пусто\nмедиа: пусто"
+                )
                 d[sec][k] = {"t": "text", "v": txt}
             else:
                 txt = "даты отборов: пока пусто\nответственные: пока пусто" if sec == "try" else "пока пусто"
-                d[sec][k] = {"female": {"t": "text", "v": txt}, "male": {"t": "text", "v": txt}} if split else {"single": {"t": "text", "v": txt}}
+                d[sec][k] = (
+                    {"female": {"t": "text", "v": txt}, "male": {"t": "text", "v": txt}}
+                    if split else {"single": {"t": "text", "v": txt}}
+                )
     save_db(d)
     return d
 
 db = load_db()
-
 
 def get_kb(mode, sec=None, sp=None):
     kb = types.InlineKeyboardMarkup(row_width=2 if sec and not sp else 1)
@@ -93,15 +146,16 @@ def start_cmd(m):
     admin_state.pop(m.from_user.id, None)
     if m.text == "/admin":
         if m.from_user.id not in ADMINS:
-            return bot.send_message(m.chat.id, "⛔ Нет прав.")
-        bot.send_message(m.chat.id, "⚙️ Панель менеджера:", reply_markup=get_kb("adm"))
+            return bot.send_message(m.chat.id, "⛔ Нет прав доступа.")
+        bot.send_message(m.chat.id, "⚙️ Панель менеджера ССК Сенатор:", reply_markup=get_kb("adm"))
     else:
         bot.send_message(m.chat.id, "🏛 Чат-бот ССК Сенатор менеджмент:", reply_markup=get_kb("usr"))
+
 @bot.callback_query_handler(func=lambda c: True)
 def cb_handler(c):
     mode, act, *args = c.data.split("_")
     if mode == "adm" and c.from_user.id not in ADMINS:
-        return
+        return bot.answer_callback_query(c.id, "⛔ Доступ ограничен.", show_alert=True)
     cid, mid = c.message.chat.id, c.message.message_id
 
     if act == "main":
@@ -118,7 +172,7 @@ def cb_handler(c):
                 admin_state[c.from_user.id] = ("users", sp)
                 bot.send_message(cid, f"👇 Отправьте новый текст или файл для ({name}):")
             else:
-                send_item(cid, f"👤 Ответственные — {name}", db["users"][sp], f"usr_s_{sec}")
+                send_item(cid, f"👤 Контакты ответственных — {name}", db["users"][sp], f"usr_s_{sec}")
         elif split:
             bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp))
         else:
@@ -131,7 +185,6 @@ def cb_handler(c):
     elif act == "g":
         sec, sp, gen = args
         name = SPORTS[sp][0]
-
         g_lbl = "Мужская" if gen == "male" else "Женская"
         if mode == "adm":
             admin_state[c.from_user.id] = (sec, sp, gen)
@@ -144,15 +197,26 @@ def save_input(m):
     st = admin_state.pop(m.from_user.id)
     val = m.document.file_id if m.content_type == "document" else (m.photo[-1].file_id if m.content_type == "photo" else m.text)
     item = {"t": m.content_type, "v": val, "c": m.caption or ""}
+
     if len(st) == 2:
-        db["users"][st[1]] = item
+        sec, sp = st
+        db["users"][sp] = item
+        desc = f"{SECTIONS[sec]} → {SPORTS[sp][0]}"
     else:
-        db[st[0]][st[1]][st[2]] = item
+        sec, sp, gen = st
+        db[sec][sp][gen] = item
+        g_txt = f" ({'Мужская' if gen == 'male' else 'Женская'})" if gen in ("male", "female") else ""
+        desc = f"{SECTIONS[sec]} → {SPORTS[sp][0]}{g_txt}"
+
     save_db(db)
-    bot.send_message(m.chat.id, "✅ Сохранено! Нажмите /admin для продолжения или /start для проверки.")
+    send_backup_async(m.from_user, desc)
+    bot.send_message(m.chat.id, "✅ Сохранено! Резервная копия отправлена в канал президиума.\n\nНажмите /admin для продолжения или /start для проверки.")
 
 if __name__ == "__main__":
-    print("Бот запущен...")
-    bot.infinity_polling(skip_pending=True)
-
-
+    print("Бот ССК Сенатор менеджмент запущен (режим повышенной устойчивости)...")
+    while True:
+        try:
+            bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=25)
+        except Exception as e:
+            print(f"Сетевой сбой, перезапуск через 3 секунды: {e}")
+            time.sleep(3)
