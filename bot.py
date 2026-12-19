@@ -131,8 +131,17 @@ def get_kb(mode, sec=None, sp=None):
         )
     return kb
 
-def send_item(cid, title, item, back_cb):
-    kb = types.InlineKeyboardMarkup().add(types.InlineKeyboardButton("⬅️ Назад", callback_data=back_cb))
+def build_item_kb(back_cb, cid=None, sub_key=None):
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    if sub_key:
+        is_sub = cid in db.get("subs", {}).get(sub_key, [])
+        btn_txt = "🔕 Отписаться от расписания" if is_sub else "🔔 Отслеживать расписание матчей"
+        kb.add(types.InlineKeyboardButton(btn_txt, callback_data=f"usr_sub_{sub_key}"))
+    kb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data=back_cb))
+    return kb
+
+def send_item(cid, title, item, back_cb, sub_key=None):
+    kb = build_item_kb(back_cb, cid, sub_key)
     if isinstance(item, str) or item.get("t") == "text":
         val = item if isinstance(item, str) else item["v"]
         bot.send_message(cid, f"{title}\n\n{val}", reply_markup=kb)
@@ -141,6 +150,36 @@ def send_item(cid, title, item, back_cb):
     elif item["t"] == "photo":
         bot.send_photo(cid, item["v"], caption=f"{title}\n{item.get('c', '')}".strip(), reply_markup=kb)
 
+def notify_subscribers_async(sp, gen, item):
+    sub_key = f"{sp}_{gen}"
+    subs = list(db.get("subs", {}).get(sub_key, []))
+    if not subs:
+        return
+
+    name, _, lbl = SPORTS[sp]
+    g_lbl = "Мужская" if gen == "male" else ("Женская" if gen == "female" else lbl)
+    suffix = f" ({g_lbl})" if g_lbl else ""
+    notif_title = f"🔔 Обновилось расписание матчей — {name}{suffix}"
+
+    def _broadcast():
+        blocked_users = []
+        for uid in subs:
+            try:
+                send_item(uid, notif_title, item, "usr_main", sub_key)
+                time.sleep(0.05)
+            except telebot.apihelper.ApiTelegramException as e:
+                if e.error_code in (403, 400):
+                    blocked_users.append(uid)
+            except Exception as e:
+                print(f"Ошибка уведомления для {uid}: {e}")
+
+        if blocked_users:
+            with db_lock:
+                current_subs = db.get("subs", {}).get(sub_key, [])
+                db["subs"][sub_key] = [u for u in current_subs if u not in blocked_users]
+            save_db(db)
+
+    threading.Thread(target=_broadcast, daemon=True).start()
 @bot.message_handler(commands=["start", "admin"])
 def start_cmd(m):
     admin_state.pop(m.from_user.id, None)
@@ -181,8 +220,9 @@ def cb_handler(c):
                 admin_state[c.from_user.id] = (sec, sp, "single")
                 bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name}{suffix}):")
             else:
-                send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}")
-    elif act == "g":
+                sub_key = f"{sp}_single" if sec == "sched" else None
+                send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}", sub_key)
+        elif act == "g":
         sec, sp, gen = args
         name = SPORTS[sp][0]
         g_lbl = "Мужская" if gen == "male" else "Женская"
@@ -190,7 +230,22 @@ def cb_handler(c):
             admin_state[c.from_user.id] = (sec, sp, gen)
             bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name} — {g_lbl}):")
         else:
-            send_item(cid, f"{SECTIONS[sec]} — {name} ({g_lbl})", db[sec][sp][gen], f"usr_p_{sec}_{sp}")
+            sub_key = f"{sp}_{gen}" if sec == "sched" else None
+            send_item(cid, f"{SECTIONS[sec]} — {name} ({g_lbl})", db[sec][sp][gen], f"usr_p_{sec}_{sp}", sub_key)
+    elif act == "sub":
+        sp, gen = args
+        sub_key = f"{sp}_{gen}"
+        subs = db.setdefault("subs", {}).setdefault(sub_key, [])
+        if cid in subs:
+            subs.remove(cid)
+            alert_txt = "🔕 Вы отписались от уведомлений об изменении расписания."
+        else:
+            subs.append(cid)
+            alert_txt = "🔔 Подписка оформлена! Бот пришлёт уведомление, как только расписание обновится."
+        save_db(db)
+        bot.answer_callback_query(c.id, alert_txt, show_alert=True)
+        back_cb = "usr_s_sched" if gen == "single" else f"usr_p_sched_{sp}"
+        bot.edit_message_reply_markup(cid, mid, reply_markup=build_item_kb(back_cb, cid, sub_key))
 
 @bot.message_handler(content_types=["text", "document", "photo"], func=lambda m: m.from_user.id in admin_state)
 def save_input(m):
@@ -210,7 +265,16 @@ def save_input(m):
 
     save_db(db)
     send_backup_async(m.from_user, desc)
-    bot.send_message(m.chat.id, "✅ Сохранено! Резервная копия отправлена в канал президиума.\n\nНажмите /admin для продолжения или /start для проверки.")
+
+    if len(st) == 3 and st[0] == "sched":
+        notify_subscribers_async(st[1], st[2], item)
+        subs_count = len(db.get("subs", {}).get(f"{st[1]}_{st[2]}", []))
+        bot.send_message(
+            m.chat.id,
+            f"✅ Расписание сохранено! Уведомления отправляются подписчикам в фоновом режиме (подписчиков: {subs_count}).\n\nНажмите /admin для продолжения или /start для проверки.",
+        )
+    else:
+        bot.send_message(m.chat.id, "✅ Сохранено! Резервная копия отправлена в канал президиума.\n\nНажмите /admin для продолжения или /start для проверки.")
 
 if __name__ == "__main__":
     print("Бот ССК Сенатор менеджмент запущен (режим повышенной устойчивости)...")
@@ -220,3 +284,5 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"Сетевой сбой, перезапуск через 3 секунды: {e}")
             time.sleep(3)
+
+
