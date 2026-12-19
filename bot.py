@@ -222,7 +222,7 @@ def cb_handler(c):
             else:
                 sub_key = f"{sp}_single" if sec == "sched" else None
                 send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}", sub_key)
-        elif act == "g":
+    elif act == "g":
         sec, sp, gen = args
         name = SPORTS[sp][0]
         g_lbl = "Мужская" if gen == "male" else "Женская"
