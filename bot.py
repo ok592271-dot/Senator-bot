@@ -4,7 +4,7 @@ from telebot import types
 TOKEN = os.getenv("BOT_TOKEN")
 ADMINS = [1237585656]
 DATA_FILE = "senator_data.json"
-bot = telebot.TeleBot(TOKEN)
+bot = telebot.TeleBot(os.getenv("BOT_TOKEN"))
 admin_state = {}
 
 SPORTS = {
