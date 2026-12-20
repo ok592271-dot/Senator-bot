@@ -115,13 +115,27 @@ def load_db():
 
 db = load_db()
 
-def get_kb(mode, sec=None, sp=None):
+def is_super_admin(uid):
+    return uid in ADMINS
+
+def get_user_sports(uid):
+    if is_super_admin(uid):
+        return list(SPORTS.keys())
+    return db.get("managers", {}).get(str(uid), [])
+
+def has_admin_access(uid):
+    return is_super_admin(uid) or len(get_user_sports(uid)) > 0
+
+def get_kb(mode, sec=None, sp=None, uid=None):
     kb = types.InlineKeyboardMarkup(row_width=2 if sec and not sp else 1)
     if not sec:
         for k, title in SECTIONS.items():
             kb.add(types.InlineKeyboardButton(title, callback_data=f"{mode}_s_{k}"))
+        if mode == "adm" and is_super_admin(uid):
+            kb.add(types.InlineKeyboardButton("👥 Управление менеджерами", callback_data="adm_mgr_list"))
     elif not sp:
-        kb.add(*[types.InlineKeyboardButton(v[0], callback_data=f"{mode}_p_{sec}_{k}") for k, v in SPORTS.items()])
+        allowed = get_user_sports(uid) if mode == "adm" else list(SPORTS.keys())
+        kb.add(*[types.InlineKeyboardButton(SPORTS[k][0], callback_data=f"{mode}_p_{sec}_{k}") for k in allowed])
         kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data=f"{mode}_main"))
     else:
         kb.add(
@@ -155,7 +169,6 @@ def notify_subscribers_async(sp, gen, item):
     subs = list(db.get("subs", {}).get(sub_key, []))
     if not subs:
         return
-
     name, _, lbl = SPORTS[sp]
     g_lbl = "Мужская" if gen == "male" else ("Женская" if gen == "female" else lbl)
     suffix = f" ({g_lbl})" if g_lbl else ""
@@ -172,7 +185,6 @@ def notify_subscribers_async(sp, gen, item):
                     blocked_users.append(uid)
             except Exception as e:
                 print(f"Ошибка уведомления для {uid}: {e}")
-
         if blocked_users:
             with db_lock:
                 current_subs = db.get("subs", {}).get(sub_key, [])
@@ -180,6 +192,7 @@ def notify_subscribers_async(sp, gen, item):
             save_db(db)
 
     threading.Thread(target=_broadcast, daemon=True).start()
+
 def track_user(uid):
     users = db.setdefault("users_list", [])
     if uid not in users:
@@ -188,93 +201,127 @@ def track_user(uid):
 
 @bot.message_handler(commands=["stats"])
 def stats_cmd(m):
-    if m.from_user.id not in ADMINS:
-        return bot.send_message(m.chat.id, "⛔ Доступно только членам созыва")
-
+    if not is_super_admin(m.from_user.id):
+        return bot.send_message(m.chat.id, "⛔ Доступно только членам созыва.")
     total_users = len(db.get("users_list", []))
     subs_dict = db.get("subs", {})
     total_subs = sum(len(v) for v in subs_dict.values())
-
+    total_mgrs = len(db.get("managers", {}))
     report = [
         "📊 <b>Аналитика ССК «Сенатор»</b>\n",
         f"👥 Уникальных пользователей бота: <b>{total_users}</b>",
-        f"🔔 Активных подписок на расписание: <b>{total_subs}</b>\n",
+        f"🔔 Активных подписок на расписание: <b>{total_subs}</b>",
+        f"🧑‍💼 Назначенных менеджеров сборных: <b>{total_mgrs}</b>\n",
         "🏆 <b>Подписчики по сборным:</b>",
     ]
-
     rating = []
     for k, (name, split, lbl) in SPORTS.items():
         if split:
             c_m = len(subs_dict.get(f"{k}_male", []))
             c_f = len(subs_dict.get(f"{k}_female", []))
-            if c_m > 0:
-                rating.append((c_m, f"• {name} (Мужская): <b>{c_m}</b>"))
-            if c_f > 0:
-                rating.append((c_f, f"• {name} (Женская): <b>{c_f}</b>"))
+            if c_m > 0: rating.append((c_m, f"• {name} (Мужская): <b>{c_m}</b>"))
+            if c_f > 0: rating.append((c_f, f"• {name} (Женская): <b>{c_f}</b>"))
         else:
             c_s = len(subs_dict.get(f"{k}_single", []))
             if c_s > 0:
                 suffix = f" ({lbl})" if lbl else ""
                 rating.append((c_s, f"• {name}{suffix}: <b>{c_s}</b>"))
-
     rating.sort(key=lambda x: x[0], reverse=True)
-    if rating:
-        report.extend([line for _, line in rating])
-    else:
-        report.append("<i>Пока нет ни одной подписки на расписание.</i>")
-
+    report.extend([line for _, line in rating] if rating else ["<i>Пока нет подписок.</i>"])
     bot.send_message(m.chat.id, "\n".join(report), parse_mode="HTML")
-
 @bot.message_handler(commands=["start", "admin"])
 def start_cmd(m):
-    track_user(m.from_user.id)
-    admin_state.pop(m.from_user.id, None)
+    uid = m.from_user.id
+    track_user(uid)
+    admin_state.pop(uid, None)
     if m.text == "/admin":
-        if m.from_user.id not in ADMINS:
+        if not has_admin_access(uid):
             return bot.send_message(m.chat.id, "⛔ Нет прав доступа.")
-        bot.send_message(m.chat.id, "⚙️ Панель менеджера ССК Сенатор:", reply_markup=get_kb("adm"))
+        role = "Созыв ССК Сенатор" if is_super_admin(uid) else "Менеджер сборной"
+        bot.send_message(m.chat.id, f"⚙️ Панель управления ({role}):", reply_markup=get_kb("adm", uid=uid))
     else:
-        bot.send_message(m.chat.id, "🏛 Чат-бот ССК Сенатор менеджмент:", reply_markup=get_kb("usr"))
+        bot.send_message(m.chat.id, "🏛 Чат-бот ССК Сенатор менеджмент:", reply_markup=get_kb("usr", uid=uid))
 
 @bot.callback_query_handler(func=lambda c: True)
 def cb_handler(c):
-    track_user(c.from_user.id)
+    uid = c.from_user.id
+    track_user(uid)
     mode, act, *args = c.data.split("_")
-    if mode == "adm" and c.from_user.id not in ADMINS:
+    if mode == "adm" and not has_admin_access(uid):
         return bot.answer_callback_query(c.id, "⛔ Доступ ограничен.", show_alert=True)
     cid, mid = c.message.chat.id, c.message.message_id
 
     if act == "main":
-        admin_state.pop(c.from_user.id, None)
-        bot.send_message(cid, "🏛 Выберите раздел:", reply_markup=get_kb(mode))
+        admin_state.pop(uid, None)
+        bot.send_message(cid, "🏛 Выберите раздел:", reply_markup=get_kb(mode, uid=uid))
+    elif act == "mgr":
+        if not is_super_admin(uid):
+            return bot.answer_callback_query(c.id, "⛔ Только для членов созыва.", show_alert=True)
+        sub_act = args[0]
+        if sub_act == "list":
+            kb = types.InlineKeyboardMarkup(row_width=2)
+            kb.add(*[types.InlineKeyboardButton(v[0], callback_data=f"adm_mgr_sp_{k}") for k, v in SPORTS.items()])
+            kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="adm_main"))
+            bot.edit_message_text("👥 Выберите вид спорта для управления менеджерами:", cid, mid, reply_markup=kb)
+        elif sub_act == "sp":
+            sp = args[1]
+            mgrs = [u for u, sps in db.get("managers", {}).items() if sp in sps]
+            names = db.get("mgr_names", {})
+            lines = [f"• {names.get(u, 'Пользователь')} (ID: <code>{u}</code>)" for u in mgrs]
+            txt = f"🧑‍💼 <b>Менеджеры — {SPORTS[sp][0]}:</b>\n\n" + ("\n".join(lines) if lines else "<i>Никто не назначен</i>")
+            kb = types.InlineKeyboardMarkup(row_width=1)
+            kb.add(types.InlineKeyboardButton("➕ Назначить менеджера", callback_data=f"adm_mgr_add_{sp}"))
+            for u in mgrs:
+                kb.add(types.InlineKeyboardButton(f"❌ Удалить {names.get(u, u)}", callback_data=f"adm_mgr_del_{sp}_{u}"))
+            kb.add(types.InlineKeyboardButton("⬅️ К видам спорта", callback_data="adm_mgr_list"))
+            bot.edit_message_text(txt, cid, mid, parse_mode="HTML", reply_markup=kb)
+        elif sub_act == "add":
+            sp = args[1]
+            admin_state[uid] = ("add_mgr", sp)
+            bot.send_message(cid, f"👇 Перешлите любое сообщение от будущего менеджера (<b>{SPORTS[sp][0]}</b>) или отправьте его цифровой Telegram ID:", parse_mode="HTML")
+        elif sub_act == "del":
+            sp, target_u = args[1], args[2]
+            mgrs_dict = db.get("managers", {})
+            if target_u in mgrs_dict and sp in mgrs_dict[target_u]:
+                mgrs_dict[target_u].remove(sp)
+                if not mgrs_dict[target_u]:
+                    del mgrs_dict[target_u]
+                save_db(db)
+            bot.answer_callback_query(c.id, "✅ Права менеджера сняты.", show_alert=True)
+            c.data = f"adm_mgr_sp_{sp}"
+            return cb_handler(c)
     elif act == "s":
         sec = args[0]
-        bot.edit_message_text(f"{SECTIONS[sec]}\nВыберите вид спорта:", cid, mid, reply_markup=get_kb(mode, sec))
+        bot.edit_message_text(f"{SECTIONS[sec]}\nВыберите вид спорта:", cid, mid, reply_markup=get_kb(mode, sec, uid=uid))
     elif act == "p":
         sec, sp = args
+        if mode == "adm" and sp not in get_user_sports(uid):
+            return bot.answer_callback_query(c.id, "⛔ Нет прав на этот вид спорта.", show_alert=True)
         name, split, lbl = SPORTS[sp]
         if sec == "users":
             if mode == "adm":
-                admin_state[c.from_user.id] = ("users", sp)
+                admin_state[uid] = ("users", sp)
                 bot.send_message(cid, f"👇 Отправьте новый текст или файл для ({name}):")
             else:
                 send_item(cid, f"👤 Контакты ответственных — {name}", db["users"][sp], f"usr_s_{sec}")
         elif split:
-            bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp))
+            bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp, uid=uid))
         else:
             suffix = f" ({lbl})" if lbl else ""
             if mode == "adm":
-                admin_state[c.from_user.id] = (sec, sp, "single")
+                admin_state[uid] = (sec, sp, "single")
                 bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name}{suffix}):")
             else:
                 sub_key = f"{sp}_single" if sec == "sched" else None
                 send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}", sub_key)
     elif act == "g":
         sec, sp, gen = args
+        if mode == "adm" and sp not in get_user_sports(uid):
+            return bot.answer_callback_query(c.id, "⛔ Нет прав на этот вид спорта.", show_alert=True)
         name = SPORTS[sp][0]
         g_lbl = "Мужская" if gen == "male" else "Женская"
         if mode == "adm":
-            admin_state[c.from_user.id] = (sec, sp, gen)
+            admin_state[uid] = (sec, sp, gen)
             bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name} — {g_lbl}):")
         else:
             sub_key = f"{sp}_{gen}" if sec == "sched" else None
@@ -297,6 +344,28 @@ def cb_handler(c):
 @bot.message_handler(content_types=["text", "document", "photo"], func=lambda m: m.from_user.id in admin_state)
 def save_input(m):
     st = admin_state.pop(m.from_user.id)
+    if st[0] == "add_mgr":
+        sp = st[1]
+        target_id = None
+        target_name = None
+        if getattr(m, "forward_from", None):
+            target_id = str(m.forward_from.id)
+            target_name = f"@{m.forward_from.username}" if m.forward_from.username else m.forward_from.first_name
+        elif m.text and m.text.strip().isdigit():
+            target_id = m.text.strip()
+            target_name = f"ID {target_id}"
+        else:
+            admin_state[m.from_user.id] = st
+            return bot.send_message(m.chat.id, "⚠️ Не удалось определить ID (возможно, у пользователя закрыта пересылка аккаунта). Введите его цифровой Telegram ID:")
+
+        mgrs = db.setdefault("managers", {}).setdefault(target_id, [])
+        if sp not in mgrs:
+            mgrs.append(sp)
+        db.setdefault("mgr_names", {})[target_id] = target_name
+        save_db(db)
+        send_backup_async(m.from_user, f"Назначен менеджер {target_name} → {SPORTS[sp][0]}")
+        return bot.send_message(m.chat.id, f"✅ {target_name} назначен менеджером на <b>{SPORTS[sp][0]}</b>!\nНажмите /admin для продолжения.", parse_mode="HTML")
+
     val = m.document.file_id if m.content_type == "document" else (m.photo[-1].file_id if m.content_type == "photo" else m.text)
     item = {"t": m.content_type, "v": val, "c": m.caption or ""}
 
@@ -316,20 +385,18 @@ def save_input(m):
     if len(st) == 3 and st[0] == "sched":
         notify_subscribers_async(st[1], st[2], item)
         subs_count = len(db.get("subs", {}).get(f"{st[1]}_{st[2]}", []))
-        bot.send_message(
-            m.chat.id,
-            f"✅ Расписание сохранено! Уведомления отправляются подписчикам в фоновом режиме (подписчиков: {subs_count}).\n\nНажмите /admin для продолжения или /start для проверки.",
-        )
+        bot.send_message(m.chat.id, f"✅ Расписание сохранено! Уведомления отправляются в фоне (подписчиков: {subs_count}).\n\nНажмите /admin или /start.")
     else:
-        bot.send_message(m.chat.id, "✅ Сохранено! Резервная копия отправлена в канал президиума.\n\nНажмите /admin для продолжения или /start для проверки.")
+        bot.send_message(m.chat.id, "✅ Сохранено! Резервная копия отправлена в канал.\n\nНажмите /admin или /start.")
 
 if __name__ == "__main__":
-    print("Бот ССК Сенатор менеджмент запущен (режим повышенной устойчивости)...")
+    print("Бот ССК Сенатор менеджмент запущен (ролевая модель активна)...")
     while True:
         try:
             bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=25)
         except Exception as e:
             print(f"Сетевой сбой, перезапуск через 3 секунды: {e}")
             time.sleep(3)
+
 
 
