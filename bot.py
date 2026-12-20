@@ -180,8 +180,54 @@ def notify_subscribers_async(sp, gen, item):
             save_db(db)
 
     threading.Thread(target=_broadcast, daemon=True).start()
+def track_user(uid):
+    users = db.setdefault("users_list", [])
+    if uid not in users:
+        users.append(uid)
+        save_db(db)
+
+@bot.message_handler(commands=["stats"])
+def stats_cmd(m):
+    if m.from_user.id not in ADMINS:
+        return bot.send_message(m.chat.id, "⛔ Доступно только членам созыва")
+
+    total_users = len(db.get("users_list", []))
+    subs_dict = db.get("subs", {})
+    total_subs = sum(len(v) for v in subs_dict.values())
+
+    report = [
+        "📊 <b>Аналитика ССК «Сенатор»</b>\n",
+        f"👥 Уникальных пользователей бота: <b>{total_users}</b>",
+        f"🔔 Активных подписок на расписание: <b>{total_subs}</b>\n",
+        "🏆 <b>Подписчики по сборным:</b>",
+    ]
+
+    rating = []
+    for k, (name, split, lbl) in SPORTS.items():
+        if split:
+            c_m = len(subs_dict.get(f"{k}_male", []))
+            c_f = len(subs_dict.get(f"{k}_female", []))
+            if c_m > 0:
+                rating.append((c_m, f"• {name} (Мужская): <b>{c_m}</b>"))
+            if c_f > 0:
+                rating.append((c_f, f"• {name} (Женская): <b>{c_f}</b>"))
+        else:
+            c_s = len(subs_dict.get(f"{k}_single", []))
+            if c_s > 0:
+                suffix = f" ({lbl})" if lbl else ""
+                rating.append((c_s, f"• {name}{suffix}: <b>{c_s}</b>"))
+
+    rating.sort(key=lambda x: x[0], reverse=True)
+    if rating:
+        report.extend([line for _, line in rating])
+    else:
+        report.append("<i>Пока нет ни одной подписки на расписание.</i>")
+
+    bot.send_message(m.chat.id, "\n".join(report), parse_mode="HTML")
+
 @bot.message_handler(commands=["start", "admin"])
 def start_cmd(m):
+    track_user(m.from_user.id)
     admin_state.pop(m.from_user.id, None)
     if m.text == "/admin":
         if m.from_user.id not in ADMINS:
@@ -192,6 +238,7 @@ def start_cmd(m):
 
 @bot.callback_query_handler(func=lambda c: True)
 def cb_handler(c):
+    track_user(c.from_user.id)
     mode, act, *args = c.data.split("_")
     if mode == "adm" and c.from_user.id not in ADMINS:
         return bot.answer_callback_query(c.id, "⛔ Доступ ограничен.", show_alert=True)
