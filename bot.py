@@ -131,8 +131,13 @@ def get_kb(mode, sec=None, sp=None, uid=None):
     if not sec:
         for k, title in SECTIONS.items():
             kb.add(types.InlineKeyboardButton(title, callback_data=f"{mode}_s_{k}"))
-        if mode == "adm" and is_super_admin(uid):
-            kb.add(types.InlineKeyboardButton("👥 Управление менеджерами", callback_data="adm_mgr_list"))
+        if mode == "usr":
+            kb.add(types.InlineKeyboardButton("🔔 Мои подписки", callback_data="usr_mysubs"))
+        elif mode == "adm" and is_super_admin(uid):
+            kb.add(
+                types.InlineKeyboardButton("👥 Управление менеджерами", callback_data="adm_mgr_list"),
+                types.InlineKeyboardButton("🖼 Обложка приветствия (/start)", callback_data="adm_banner"),
+            )
     elif not sp:
         allowed = get_user_sports(uid) if mode == "adm" else list(SPORTS.keys())
         kb.add(*[types.InlineKeyboardButton(SPORTS[k][0], callback_data=f"{mode}_p_{sec}_{k}") for k in allowed])
@@ -154,15 +159,40 @@ def build_item_kb(back_cb, cid=None, sub_key=None):
     kb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data=back_cb))
     return kb
 
+def format_val(raw_val):
+    if raw_val.strip().lower() == "пока пусто":
+        return "<i>ℹ️ Информация для этой сборной готовится менеджером и скоро появится здесь.</i>"
+    return raw_val
+
 def send_item(cid, title, item, back_cb, sub_key=None):
     kb = build_item_kb(back_cb, cid, sub_key)
     if isinstance(item, str) or item.get("t") == "text":
-        val = item if isinstance(item, str) else item["v"]
-        bot.send_message(cid, f"{title}\n\n{val}", reply_markup=kb)
+        val = format_val(item if isinstance(item, str) else item["v"])
+        bot.send_message(cid, f"<b>{title}</b>\n\n{val}", parse_mode="HTML", reply_markup=kb)
     elif item["t"] == "document":
-        bot.send_document(cid, item["v"], caption=f"{title}\n{item.get('c', '')}".strip(), reply_markup=kb)
+        cap = f"<b>{title}</b>\n{item.get('c', '')}".strip()[:950]
+        bot.send_document(cid, item["v"], caption=cap, parse_mode="HTML", reply_markup=kb)
     elif item["t"] == "photo":
-        bot.send_photo(cid, item["v"], caption=f"{title}\n{item.get('c', '')}".strip(), reply_markup=kb)
+        cap = f"<b>{title}</b>\n{item.get('c', '')}".strip()[:950]
+        bot.send_photo(cid, item["v"], caption=cap, parse_mode="HTML", reply_markup=kb)
+
+def send_welcome(cid, uid):
+    welcome_txt = (
+        "🏛 <b>Добро пожаловать в цифровой хаб ССК «Сенатор»!</b>\n\n"
+        "Здесь собрана вся актуальная информация по 21 сборной академии:\n"
+        "• 📅 <b>Расписание игр</b> и мгновенные уведомления об изменениях\n"
+        "• 🔥 <b>Даты отборов</b> и прямые контакты менеджеров\n"
+        "• 📄 <b>Регламенты</b>, протоколы и турнирные результаты\n\n"
+        "👇 <i>Выберите интересующий раздел:</i>"
+    )
+    kb = get_kb("usr", uid=uid)
+    banner_id = db.get("welcome_banner")
+    if banner_id:
+        try:
+            return bot.send_photo(cid, banner_id, caption=welcome_txt, parse_mode="HTML", reply_markup=kb)
+        except Exception:
+            pass
+    bot.send_message(cid, welcome_txt, parse_mode="HTML", reply_markup=kb)
 
 def notify_subscribers_async(sp, gen, item):
     sub_key = f"{sp}_{gen}"
@@ -201,6 +231,7 @@ def track_user(uid):
 
 @bot.message_handler(commands=["stats"])
 def stats_cmd(m):
+    admin_state.pop(m.from_user.id, None)
     if not is_super_admin(m.from_user.id):
         return bot.send_message(m.chat.id, "⛔ Доступно только членам созыва.")
     total_users = len(db.get("users_list", []))
@@ -229,7 +260,7 @@ def stats_cmd(m):
     rating.sort(key=lambda x: x[0], reverse=True)
     report.extend([line for _, line in rating] if rating else ["<i>Пока нет подписок.</i>"])
     bot.send_message(m.chat.id, "\n".join(report), parse_mode="HTML")
-@bot.message_handler(commands=["start", "admin"])
+    @bot.message_handler(commands=["start", "admin"])
 def start_cmd(m):
     uid = m.from_user.id
     track_user(uid)
@@ -238,9 +269,15 @@ def start_cmd(m):
         if not has_admin_access(uid):
             return bot.send_message(m.chat.id, "⛔ Нет прав доступа.")
         role = "Созыв ССК Сенатор" if is_super_admin(uid) else "Менеджер сборной"
-        bot.send_message(m.chat.id, f"⚙️ Панель управления ({role}):", reply_markup=get_kb("adm", uid=uid))
+        bot.send_message(m.chat.id, f"⚙️ <b>Панель управления ({role}):</b>", parse_mode="HTML", reply_markup=get_kb("adm", uid=uid))
     else:
-        bot.send_message(m.chat.id, "🏛 Чат-бот ССК Сенатор менеджмент:", reply_markup=get_kb("usr", uid=uid))
+        send_welcome(m.chat.id, uid)
+
+def safe_edit(cid, mid, text, kb):
+    try:
+        bot.edit_message_text(text, cid, mid, parse_mode="HTML", reply_markup=kb)
+    except Exception:
+        bot.send_message(cid, text, parse_mode="HTML", reply_markup=kb)
 
 @bot.callback_query_handler(func=lambda c: True)
 def cb_handler(c):
@@ -251,99 +288,160 @@ def cb_handler(c):
         return bot.answer_callback_query(c.id, "⛔ Доступ ограничен.", show_alert=True)
     cid, mid = c.message.chat.id, c.message.message_id
 
-    if act == "main":
-        admin_state.pop(uid, None)
-        bot.send_message(cid, "🏛 Выберите раздел:", reply_markup=get_kb(mode, uid=uid))
-    elif act == "mgr":
-        if not is_super_admin(uid):
-            return bot.answer_callback_query(c.id, "⛔ Только для членов созыва.", show_alert=True)
-        sub_act = args[0]
-        if sub_act == "list":
-            kb = types.InlineKeyboardMarkup(row_width=2)
-            kb.add(*[types.InlineKeyboardButton(v[0], callback_data=f"adm_mgr_sp_{k}") for k, v in SPORTS.items()])
-            kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="adm_main"))
-            bot.edit_message_text("👥 Выберите вид спорта для управления менеджерами:", cid, mid, reply_markup=kb)
-        elif sub_act == "sp":
-            sp = args[1]
-            mgrs = [u for u, sps in db.get("managers", {}).items() if sp in sps]
-            names = db.get("mgr_names", {})
-            lines = [f"• {names.get(u, 'Пользователь')} (ID: <code>{u}</code>)" for u in mgrs]
-            txt = f"🧑‍💼 <b>Менеджеры — {SPORTS[sp][0]}:</b>\n\n" + ("\n".join(lines) if lines else "<i>Никто не назначен</i>")
+    try:
+        if act == "main":
+            admin_state.pop(uid, None)
+            if mode == "usr":
+                send_welcome(cid, uid)
+            else:
+                bot.send_message(cid, "⚙️ <b>Панель управления:</b>", parse_mode="HTML", reply_markup=get_kb("adm", uid=uid))
+        elif act == "mysubs":
+            user_subs = [k for k, u_list in db.get("subs", {}).items() if cid in u_list]
             kb = types.InlineKeyboardMarkup(row_width=1)
-            kb.add(types.InlineKeyboardButton("➕ Назначить менеджера", callback_data=f"adm_mgr_add_{sp}"))
-            for u in mgrs:
-                kb.add(types.InlineKeyboardButton(f"❌ Удалить {names.get(u, u)}", callback_data=f"adm_mgr_del_{sp}_{u}"))
-            kb.add(types.InlineKeyboardButton("⬅️ К видам спорта", callback_data="adm_mgr_list"))
-            bot.edit_message_text(txt, cid, mid, parse_mode="HTML", reply_markup=kb)
-        elif sub_act == "add":
-            sp = args[1]
-            admin_state[uid] = ("add_mgr", sp)
-            bot.send_message(cid, f"👇 Перешлите любое сообщение от будущего менеджера (<b>{SPORTS[sp][0]}</b>) или отправьте его цифровой Telegram ID:", parse_mode="HTML")
-        elif sub_act == "del":
-            sp, target_u = args[1], args[2]
-            mgrs_dict = db.get("managers", {})
-            if target_u in mgrs_dict and sp in mgrs_dict[target_u]:
-                mgrs_dict[target_u].remove(sp)
-                if not mgrs_dict[target_u]:
-                    del mgrs_dict[target_u]
+            if not user_subs:
+                txt = "🔔 <b>Мои подписки</b>\n\n<i>Вы пока не отслеживаете расписание ни одной сборной. Перейдите в раздел «📅 Расписание матчей» и нажмите кнопку подписки под нужной командой.</i>"
+            else:
+                txt = "🔔 <b>Мои подписки</b>\n\nНажмите на сборную ниже, чтобы отключить уведомления:"
+                for sk in user_subs:
+                    sp, gen = sk.split("_")
+                    if sp in SPORTS:
+                        name, _, lbl = SPORTS[sp]
+                        g_lbl = "Мужская" if gen == "male" else ("Женская" if gen == "female" else lbl)
+                        suffix = f" ({g_lbl})" if g_lbl else ""
+                        kb.add(types.InlineKeyboardButton(f"🔕 Отписаться: {name}{suffix}", callback_data=f"usr_unsub_{sk}"))
+            kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="usr_main"))
+            safe_edit(cid, mid, txt, kb)
+        elif act == "unsub":
+            sk = "_".join(args)
+            subs = db.get("subs", {}).get(sk, [])
+            if cid in subs:
+                subs.remove(cid)
                 save_db(db)
-            bot.answer_callback_query(c.id, "✅ Права менеджера сняты.", show_alert=True)
-            c.data = f"adm_mgr_sp_{sp}"
+            bot.answer_callback_query(c.id, "🔕 Подписка отключена.", show_alert=True)
+            c.data = "usr_mysubs"
             return cb_handler(c)
-    elif act == "s":
-        sec = args[0]
-        bot.edit_message_text(f"{SECTIONS[sec]}\nВыберите вид спорта:", cid, mid, reply_markup=get_kb(mode, sec, uid=uid))
-    elif act == "p":
-        sec, sp = args
-        if mode == "adm" and sp not in get_user_sports(uid):
-            return bot.answer_callback_query(c.id, "⛔ Нет прав на этот вид спорта.", show_alert=True)
-        name, split, lbl = SPORTS[sp]
-        if sec == "users":
-            if mode == "adm":
-                admin_state[uid] = ("users", sp)
-                bot.send_message(cid, f"👇 Отправьте новый текст или файл для ({name}):")
+        elif act == "banner":
+            if not is_super_admin(uid):
+                return bot.answer_callback_query(c.id, "⛔ Только для членов созыва.", show_alert=True)
+            admin_state[uid] = ("set_banner",)
+            bot.send_message(cid, "🖼 Отправьте картинку для обложки приветствия <code>/start</code> (или отправьте слово <b>удалить</b>, чтобы убрать текущую обложку):", parse_mode="HTML")
+        elif act == "mgr":
+            if not is_super_admin(uid):
+                return bot.answer_callback_query(c.id, "⛔ Только для членов созыва.", show_alert=True)
+            sub_act = args[0]
+            if sub_act == "list":
+                kb = types.InlineKeyboardMarkup(row_width=2)
+                kb.add(*[types.InlineKeyboardButton(v[0], callback_data=f"adm_mgr_sp_{k}") for k, v in SPORTS.items()])
+                kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="adm_main"))
+                safe_edit(cid, mid, "👥 <b>Выберите вид спорта для управления менеджерами:</b>", kb)
+            elif sub_act == "sp":
+                sp = args[1]
+                mgrs = [u for u, sps in db.get("managers", {}).items() if sp in sps]
+                names = db.get("mgr_names", {})
+                lines = [f"• {names.get(u, 'Пользователь')} (ID: <code>{u}</code>)" for u in mgrs]
+                txt = f"🧑‍💼 <b>Менеджеры — {SPORTS[sp][0]}:</b>\n\n" + ("\n".join(lines) if lines else "<i>Никто не назначен</i>")
+                kb = types.InlineKeyboardMarkup(row_width=1)
+                kb.add(types.InlineKeyboardButton("➕ Назначить менеджера", callback_data=f"adm_mgr_add_{sp}"))
+                for u in mgrs:
+                    kb.add(types.InlineKeyboardButton(f"❌ Удалить {names.get(u, u)}", callback_data=f"adm_mgr_del_{sp}_{u}"))
+                kb.add(types.InlineKeyboardButton("⬅️ К видам спорта", callback_data="adm_mgr_list"))
+                safe_edit(cid, mid, txt, kb)
+            elif sub_act == "add":
+                sp = args[1]
+                admin_state[uid] = ("add_mgr", sp)
+                bot.send_message(cid, f"👇 Перешлите любое сообщение от будущего менеджера (<b>{SPORTS[sp][0]}</b>) или отправьте его цифровой Telegram ID (узнать ID можно в @userinfobot):", parse_mode="HTML")
+            elif sub_act == "del":
+                sp, target_u = args[1], args[2]
+                mgrs_dict = db.get("managers", {})
+                if target_u in mgrs_dict and sp in mgrs_dict[target_u]:
+                    mgrs_dict[target_u].remove(sp)
+                    if not mgrs_dict[target_u]:
+                        del mgrs_dict[target_u]
+                    save_db(db)
+                bot.answer_callback_query(c.id, "✅ Права менеджера сняты.", show_alert=True)
+                c.data = f"adm_mgr_sp_{sp}"
+                return cb_handler(c)
+        elif act == "s":
+            sec = args[0]
+            safe_edit(cid, mid, f"<b>{SECTIONS[sec]}</b>\nВыберите вид спорта:", get_kb(mode, sec, uid=uid))
+        elif act == "p":
+            sec, sp = args
+            if mode == "adm" and sp not in get_user_sports(uid):
+                return bot.answer_callback_query(c.id, "⛔ Нет прав на этот вид спорта.", show_alert=True)
+            name, split, lbl = SPORTS[sp]
+            if sec == "users":
+                if mode == "adm":
+                    admin_state[uid] = ("users", sp)
+                    bot.send_message(cid, f"👇 Отправьте новый текст или файл для <b>{name}</b>:", parse_mode="HTML")
+                else:
+                    send_item(cid, f"👤 Контакты ответственных — {name}", db["users"][sp], f"usr_s_{sec}")
+            elif split:
+                safe_edit(cid, mid, f"<b>{SECTIONS[sec]} — {name}</b>\nВыберите сборную:", get_kb(mode, sec, sp, uid=uid))
             else:
-                send_item(cid, f"👤 Контакты ответственных — {name}", db["users"][sp], f"usr_s_{sec}")
-        elif split:
-            bot.edit_message_text(f"{SECTIONS[sec]} — {name}\nВыберите сборную:", cid, mid, reply_markup=get_kb(mode, sec, sp, uid=uid))
-        else:
-            suffix = f" ({lbl})" if lbl else ""
+                suffix = f" ({lbl})" if lbl else ""
+                if mode == "adm":
+                    admin_state[uid] = (sec, sp, "single")
+                    bot.send_message(cid, f"👇 Отправьте текст, документ или фото (<b>{name}{suffix}</b>):", parse_mode="HTML")
+                else:
+                    sub_key = f"{sp}_single" if sec == "sched" else None
+                    send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}", sub_key)
+        elif act == "g":
+            sec, sp, gen = args
+            if mode == "adm" and sp not in get_user_sports(uid):
+                return bot.answer_callback_query(c.id, "⛔ Нет прав на этот вид спорта.", show_alert=True)
+            name = SPORTS[sp][0]
+            g_lbl = "Мужская" if gen == "male" else "Женская"
             if mode == "adm":
-                admin_state[uid] = (sec, sp, "single")
-                bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name}{suffix}):")
+                admin_state[uid] = (sec, sp, gen)
+                bot.send_message(cid, f"👇 Отправьте текст, документ или фото (<b>{name} — {g_lbl}</b>):", parse_mode="HTML")
             else:
-                sub_key = f"{sp}_single" if sec == "sched" else None
-                send_item(cid, f"{SECTIONS[sec]} — {name}{suffix}", db[sec][sp]["single"], f"usr_s_{sec}", sub_key)
-    elif act == "g":
-        sec, sp, gen = args
-        if mode == "adm" and sp not in get_user_sports(uid):
-            return bot.answer_callback_query(c.id, "⛔ Нет прав на этот вид спорта.", show_alert=True)
-        name = SPORTS[sp][0]
-        g_lbl = "Мужская" if gen == "male" else "Женская"
-        if mode == "adm":
-            admin_state[uid] = (sec, sp, gen)
-            bot.send_message(cid, f"👇 Отправьте текст, документ или фото ({name} — {g_lbl}):")
-        else:
-            sub_key = f"{sp}_{gen}" if sec == "sched" else None
-            send_item(cid, f"{SECTIONS[sec]} — {name} ({g_lbl})", db[sec][sp][gen], f"usr_p_{sec}_{sp}", sub_key)
-    elif act == "sub":
-        sp, gen = args
-        sub_key = f"{sp}_{gen}"
-        subs = db.setdefault("subs", {}).setdefault(sub_key, [])
-        if cid in subs:
-            subs.remove(cid)
-            alert_txt = "🔕 Вы отписались от уведомлений об изменении расписания."
-        else:
-            subs.append(cid)
-            alert_txt = "🔔 Подписка оформлена! Бот пришлёт уведомление, как только расписание обновится."
-        save_db(db)
-        bot.answer_callback_query(c.id, alert_txt, show_alert=True)
-        back_cb = "usr_s_sched" if gen == "single" else f"usr_p_sched_{sp}"
-        bot.edit_message_reply_markup(cid, mid, reply_markup=build_item_kb(back_cb, cid, sub_key))
+                sub_key = f"{sp}_{gen}" if sec == "sched" else None
+                send_item(cid, f"{SECTIONS[sec]} — {name} ({g_lbl})", db[sec][sp][gen], f"usr_p_{sec}_{sp}", sub_key)
+        elif act == "sub":
+            sp, gen = args
+            sub_key = f"{sp}_{gen}"
+            subs = db.setdefault("subs", {}).setdefault(sub_key, [])
+            if cid in subs:
+                subs.remove(cid)
+                alert_txt = "🔕 Вы отписались от уведомлений об изменении расписания."
+            else:
+                subs.append(cid)
+                alert_txt = "🔔 Подписка оформлена! Бот пришлёт уведомление, как только расписание обновится."
+            save_db(db)
+            bot.answer_callback_query(c.id, alert_txt, show_alert=True)
+            back_cb = "usr_s_sched" if gen == "single" else f"usr_p_sched_{sp}"
+            bot.edit_message_reply_markup(cid, mid, reply_markup=build_item_kb(back_cb, cid, sub_key))
+    except Exception as e:
+        print(f"Callback error: {e}")
+    finally:
+        try:
+            bot.answer_callback_query(c.id)
+        except Exception:
+            pass
 
 @bot.message_handler(content_types=["text", "document", "photo"], func=lambda m: m.from_user.id in admin_state)
 def save_input(m):
+    if m.content_type == "text" and m.text.startswith("/"):
+        admin_state.pop(m.from_user.id, None)
+        if m.text == "/stats":
+            return stats_cmd(m)
+        return start_cmd(m)
+
     st = admin_state.pop(m.from_user.id)
+    if st[0] == "set_banner":
+        if m.content_type == "photo":
+            db["welcome_banner"] = m.photo[-1].file_id
+            save_db(db)
+            send_backup_async(m.from_user, "Обновлена обложка приветствия (/start)")
+            return bot.send_message(m.chat.id, "✅ Обложка приветствия установлена! Нажмите /start, чтобы посмотреть, как она выглядит.")
+        elif m.content_type == "text" and m.text.strip().lower() == "удалить":
+            db.pop("welcome_banner", None)
+            save_db(db)
+            return bot.send_message(m.chat.id, "🗑 Обложка удалена. Теперь /start будет открываться текстовой карточкой.")
+        else:
+            admin_state[m.from_user.id] = st
+            return bot.send_message(m.chat.id, "⚠️ Пожалуйста, отправьте именно картинку (фото) или напишите слово <b>удалить</b>.", parse_mode="HTML")
+
     if st[0] == "add_mgr":
         sp = st[1]
         target_id = None
@@ -356,7 +454,7 @@ def save_input(m):
             target_name = f"ID {target_id}"
         else:
             admin_state[m.from_user.id] = st
-            return bot.send_message(m.chat.id, "⚠️ Не удалось определить ID (возможно, у пользователя закрыта пересылка аккаунта). Введите его цифровой Telegram ID:")
+            return bot.send_message(m.chat.id, "⚠️ Не удалось определить ID (у пользователя закрыта пересылка аккаунта). Попросите его отправить /start боту @userinfobot и пришлите сюда его цифровой ID:", parse_mode="HTML")
 
         mgrs = db.setdefault("managers", {}).setdefault(target_id, [])
         if sp not in mgrs:
@@ -367,7 +465,7 @@ def save_input(m):
         return bot.send_message(m.chat.id, f"✅ {target_name} назначен менеджером на <b>{SPORTS[sp][0]}</b>!\nНажмите /admin для продолжения.", parse_mode="HTML")
 
     val = m.document.file_id if m.content_type == "document" else (m.photo[-1].file_id if m.content_type == "photo" else m.text)
-    item = {"t": m.content_type, "v": val, "c": m.caption or ""}
+    item = {"t": m.content_type, "v": val, "c": (m.caption or "")[:900]}
 
     if len(st) == 2:
         sec, sp = st
@@ -390,7 +488,7 @@ def save_input(m):
         bot.send_message(m.chat.id, "✅ Сохранено! Резервная копия отправлена в канал.\n\nНажмите /admin или /start.")
 
 if __name__ == "__main__":
-    print("Бот ССК Сенатор менеджмент запущен (ролевая модель активна)...")
+    print("Бот ССК Сенатор менеджмент запущен (финальная сборка)...")
     while True:
         try:
             bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=25)
