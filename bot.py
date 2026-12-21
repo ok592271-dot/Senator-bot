@@ -260,7 +260,7 @@ def stats_cmd(m):
     rating.sort(key=lambda x: x[0], reverse=True)
     report.extend([line for _, line in rating] if rating else ["<i>Пока нет подписок.</i>"])
     bot.send_message(m.chat.id, "\n".join(report), parse_mode="HTML")
-    @bot.message_handler(commands=["start", "admin"])
+@bot.message_handler(commands=["start", "admin"])
 def start_cmd(m):
     uid = m.from_user.id
     track_user(uid)
